@@ -9,7 +9,6 @@ async function analyseLink(link) {
         return null;
     }
 
-    // Reuse the result if this link has already been analysed
     const cached = scannedLinks.get(link);
 
     if (cached && cached.url === url) {
@@ -61,29 +60,75 @@ async function scanLinks() {
         links.map(link => analyseLink(link))
     );
 
-    const validResults = results.filter(result => result !== null);
+    const validResults = results.filter(
+        result => result !== null
+    );
 
     return {
         total: validResults.length,
-        high: validResults.filter(r => r.risk === "High Risk").length,
-        suspicious: validResults.filter(r => r.risk === "Suspicious").length,
-        low: validResults.filter(r => r.risk === "Low Risk").length
+        high: validResults.filter(
+            r => r.risk === "High Risk"
+        ).length,
+        suspicious: validResults.filter(
+            r => r.risk === "Suspicious"
+        ).length,
+        low: validResults.filter(
+            r => r.risk === "Low Risk"
+        ).length
     };
 }
 
-// Automatically scan links when the page loads
+// Automatically scan existing links
 scanLinks();
 
-// Listen for manual scans from the popup
-chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-    if (message.action === "SCAN_PAGE") {
-        scanLinks().then(summary => {
-            sendResponse({
-                success: true,
-                ...summary
-            });
-        });
+// Detect links added dynamically
+const observer = new MutationObserver(mutations => {
 
-        return true;
+    for (const mutation of mutations) {
+
+        if (mutation.type === "attributes") {
+            if (mutation.target.matches("a[href]")) {
+                analyseLink(mutation.target);
+            }
+        }
+
+        for (const node of mutation.addedNodes) {
+
+            if (node.nodeType !== Node.ELEMENT_NODE) {
+                continue;
+            }
+
+            if (node.matches("a[href]")) {
+                analyseLink(node);
+            }
+
+            node.querySelectorAll("a[href]").forEach(link => {
+                analyseLink(link);
+            });
+        }
     }
 });
+
+observer.observe(document.body, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ["href"]
+});
+
+// Listen for manual scans from popup
+chrome.runtime.onMessage.addListener(
+    (message, sender, sendResponse) => {
+
+        if (message.action === "SCAN_PAGE") {
+            scanLinks().then(summary => {
+                sendResponse({
+                    success: true,
+                    ...summary
+                });
+            });
+
+            return true;
+        }
+    }
+);
