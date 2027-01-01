@@ -1,5 +1,6 @@
 
 const scannedLinks = new WeakMap();
+const pendingClicks = new WeakSet();
 
 async function analyseLink(link) {
     const url = link.href;
@@ -81,9 +82,8 @@ async function scanLinks() {
 // Automatically scan existing links
 scanLinks();
 
-// Detect links added dynamically
+// Detect newly added or modified links
 const observer = new MutationObserver(mutations => {
-
     for (const mutation of mutations) {
 
         if (mutation.type === "attributes") {
@@ -93,7 +93,6 @@ const observer = new MutationObserver(mutations => {
         }
 
         for (const node of mutation.addedNodes) {
-
             if (node.nodeType !== Node.ELEMENT_NODE) {
                 continue;
             }
@@ -115,6 +114,75 @@ observer.observe(document.body, {
     attributes: true,
     attributeFilter: ["href"]
 });
+
+// Warn before opening high-risk links
+document.addEventListener("click", async event => {
+
+    if (event.button !== 0 ||
+        event.ctrlKey ||
+        event.shiftKey ||
+        event.altKey ||
+        event.metaKey) {
+        return;
+    }
+
+    const link = event.target.closest("a[href]");
+
+    if (!link ||
+        link.target === "_blank" ||
+        link.hasAttribute("download")) {
+        return;
+    }
+
+    const url = link.href;
+
+    if (!url.startsWith("http://") &&
+        !url.startsWith("https://")) {
+        return;
+    }
+
+    // Do not interrupt navigation if another handler already handled it
+    if (event.defaultPrevented) {
+        return;
+    }
+
+    event.preventDefault();
+
+    if (pendingClicks.has(link)) {
+        return;
+    }
+
+    pendingClicks.add(link);
+
+    try {
+        const result = await analyseLink(link);
+
+        if (!result) {
+            alert("URL could not be analysed. Navigation cancelled for safety.");
+            return;
+        }
+
+        if (result.risk === "High Risk") {
+            const proceed = confirm(
+                "⚠️ HIGH-RISK LINK DETECTED!\n\n" +
+                "URL: " + url + "\n\n" +
+                "Risk Score: " + result.score + "/100\n\n" +
+                "This link has suspicious characteristics.\n\n" +
+                "Do you still want to continue?"
+            );
+
+            if (!proceed) {
+                return;
+            }
+        }
+
+        window.location.assign(url);
+
+    } finally {
+        pendingClicks.delete(link);
+    }
+
+}, true);
 
 // Listen for manual scans from popup
 chrome.runtime.onMessage.addListener(
